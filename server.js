@@ -9,975 +9,247 @@ const express = require("express");
 const cors = require("cors");
 const { GoogleGenAI } = require("@google/genai");
 
-
 /* =====================================================
-   APP
+   APP & CONFIG
 ===================================================== */
 
 const app = express();
+const PORT = process.env.PORT || 10000;
+const API_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
-const PORT =
-    process.env.PORT || 10000;
-
-const API_KEY =
-    process.env.GEMINI_API_KEY ||
-    process.env.GOOGLE_API_KEY;
-
-const MODEL =
-    process.env.GEMINI_MODEL ||
-    "gemini-3.7-flash";
-
+const ai = API_KEY ? new GoogleGenAI({ apiKey: API_KEY }) : null;
+console.log(`Gemini API: ${ai ? "CONFIGURED" : "NOT CONFIGURED"} | Model: ${MODEL}`);
 
 /* =====================================================
-   GEMINI
-===================================================== */
-
-let ai = null;
-
-if (API_KEY) {
-
-    ai = new GoogleGenAI({
-        apiKey: API_KEY
-    });
-
-    console.log(
-        "Gemini API: CONFIGURED"
-    );
-
-} else {
-
-    console.log(
-        "Gemini API: NOT CONFIGURED"
-    );
-
-}
-
-
-/* =====================================================
-   MIDDLEWARE (INCREASED LIMIT FOR IMAGES)
+   MIDDLEWARE
 ===================================================== */
 
 app.use(
     cors({
         origin: "*",
-        methods: [
-            "GET",
-            "POST",
-            "OPTIONS"
-        ],
-        allowedHeaders: [
-            "Content-Type"
-        ]
+        methods: ["GET", "POST", "OPTIONS"],
+        allowedHeaders: ["Content-Type"]
     })
 );
 
-
-app.use(
-    express.json({
-        limit: "100mb"
-    })
-);
-
-app.use(
-    express.urlencoded({
-        limit: "100mb",
-        extended: true
-    })
-);
-
+app.use(express.json({ limit: "100mb" }));
+app.use(express.urlencoded({ limit: "100mb", extended: true }));
 
 /* =====================================================
-   HOME
+   HEALTH & STATUS ROUTES
 ===================================================== */
 
-app.get(
-    "/",
-    (req, res) => {
+app.get("/", (req, res) => {
+    res.json({
+        status: "online",
+        message: "Viggo AI Server is running.",
+        model: MODEL,
+        apiConfigured: Boolean(ai),
+        realTimeSearch: true
+    });
+});
 
-        res.json({
-
-            status:
-                "online",
-
-            message:
-                "Viggo AI Server is running.",
-
-            model:
-                MODEL,
-
-            apiConfigured:
-                Boolean(API_KEY),
-
-            realTimeSearch:
-                true
-
-        });
-
-    }
-);
-
+app.get("/health", (req, res) => {
+    res.json({
+        status: "healthy",
+        server: "Viggo AI",
+        model: MODEL,
+        apiConfigured: Boolean(ai),
+        realTimeSearch: true,
+        serverTime: new Date().toISOString()
+    });
+});
 
 /* =====================================================
-   HEALTH
-===================================================== */
-
-app.get(
-    "/health",
-    (req, res) => {
-
-        res.json({
-
-            status:
-                "healthy",
-
-            server:
-                "Viggo AI",
-
-            model:
-                MODEL,
-
-            apiConfigured:
-                Boolean(API_KEY),
-
-            realTimeSearch:
-                true,
-
-            serverTime:
-                new Date().toISOString()
-
-        });
-
-    }
-);
-
-
-/* =====================================================
-   INDIA DATE / TIME
+   INDIA DATE / TIME HELPERS
 ===================================================== */
 
 function getIndiaDateTime() {
-
-    const now =
-        new Date();
-
-
-    const date =
-        now.toLocaleDateString(
-            "en-IN",
-            {
-                timeZone:
-                    "Asia/Kolkata",
-
-                day:
-                    "2-digit",
-
-                month:
-                    "2-digit",
-
-                year:
-                    "numeric"
-            }
-        );
-
-
-    const time =
-        now.toLocaleTimeString(
-            "en-IN",
-            {
-                timeZone:
-                    "Asia/Kolkata",
-
-                hour:
-                    "2-digit",
-
-                minute:
-                    "2-digit",
-
-                second:
-                    "2-digit",
-
-                hour12:
-                    true
-            }
-        );
-
-
-    return {
-        date,
-        time
-    };
-
+    const now = new Date();
+    const date = now.toLocaleDateString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric"
+    });
+    const time = now.toLocaleTimeString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true
+    });
+    return { date, time };
 }
 
-
-/* =====================================================
-   DATE / TIME DETECTOR
-===================================================== */
-
-function detectDateTimeQuestion(
-    message
-) {
-
-    const text =
-        String(
-            message || ""
-        )
-        .toLowerCase()
-        .trim();
-
+function detectDateTimeQuestion(message) {
+    const text = String(message || "").toLowerCase().trim();
 
     const datePatterns = [
-
-        "date",
-        "today date",
-        "today's date",
-        "todays date",
-        "what date",
-        "what is the date",
-        "what's the date",
-        "which date",
-
-        "தேதி",
-        "இன்றைய தேதி",
-        "இன்று என்ன தேதி",
-        "இன்னைக்கு என்ன தேதி"
-
+        "date", "today date", "today's date", "todays date",
+        "what date", "what is the date", "what's the date", "which date",
+        "தேதி", "இன்றைய தேதி", "இன்று என்ன தேதி", "இன்னைக்கு என்ன தேதி"
     ];
-
 
     const timePatterns = [
-
-        "time",
-        "current time",
-        "what time",
-        "what is the time",
-        "what's the time",
-        "tell me the time",
-        "now time",
-        "current date and time",
-
-        "நேரம்",
-        "இப்போ நேரம்",
-        "இப்போது நேரம்",
-        "என்ன நேரம்",
-        "இப்ப என்ன நேரம்"
-
+        "time", "current time", "what time", "what is the time",
+        "what's the time", "tell me the time", "now time", "current date and time",
+        "நேரம்", "இப்போ நேரம்", "இப்போது நேரம்", "என்ன நேரம்", "இப்ப என்ன நேரம்"
     ];
 
-
-    const asksDate =
-        datePatterns.some(
-            pattern =>
-                text.includes(pattern)
-        );
-
-
-    const asksTime =
-        timePatterns.some(
-            pattern =>
-                text.includes(pattern)
-        );
-
-
     return {
-        asksDate,
-        asksTime
+        asksDate: datePatterns.some((p) => text.includes(p)),
+        asksTime: timePatterns.some((p) => text.includes(p))
     };
-
 }
 
+function getDateTimeReply(message) {
+    const { asksDate, asksTime } = detectDateTimeQuestion(message);
+    if (!asksDate && !asksTime) return null;
 
-/* =====================================================
-   DATE / TIME REPLY
-===================================================== */
-
-function getDateTimeReply(
-    message
-) {
-
-    const {
-        asksDate,
-        asksTime
-    } =
-        detectDateTimeQuestion(
-            message
-        );
-
-
-    if (
-        !asksDate &&
-        !asksTime
-    ) {
-
-        return null;
-
-    }
-
-
-    const {
-        date,
-        time
-    } =
-        getIndiaDateTime();
-
-
-    if (
-        asksDate &&
-        !asksTime
-    ) {
-
-        return date;
-
-    }
-
-
-    if (
-        asksTime &&
-        !asksDate
-    ) {
-
-        return time;
-
-    }
-
-
+    const { date, time } = getIndiaDateTime();
+    if (asksDate && !asksTime) return date;
+    if (asksTime && !asksDate) return time;
     return `Date: ${date}\nTime: ${time}`;
-
 }
 
-
 /* =====================================================
-   SYSTEM PROMPT
+   SYSTEM PROMPT & RESPONSE PARSERS
 ===================================================== */
 
-function getSystemPrompt(
-    language
-) {
-
+function getSystemPrompt(language) {
     return `
+You are Viggo AI, a helpful, friendly, and concise AI assistant.
 
-You are Viggo AI.
-
-You are a helpful, friendly and concise AI assistant.
-
-IMPORTANT RULES:
-
-1. Answer the user's question directly.
-
-2. When the question requires current,
-    latest, recent, today's, live, updated,
-    or real-world information, USE GOOGLE SEARCH.
-
-3. Verify current information using
-    reliable web sources whenever possible.
-
-4. Do not pretend that old knowledge is
-    current information.
-
-5. If Google Search provides sources,
-    base the answer on those sources.
-
-6. For government, exam, recruitment,
-    education, application dates, results,
-    rules, official announcements and
-    other important information, prefer
-    official websites when available.
-
-7. If the user asks for the latest news,
-    search the web before answering.
-
-8. If the user asks "today", "now",
-    "latest", "current", "recent",
-    or similar words, treat it as a
-    real-time information request.
-
-9. Do not add unnecessary information.
-
-10. Do not add a separate date or time
-     below your answer.
-
-11. If the user asks only for the date,
-     answer only with the date.
-
-12. If the user asks only for the time,
-     answer only with the time.
-
-13. If the user asks for both date and time,
-     provide both.
-
-14. Do not automatically append the
-     current date or time to normal answers.
-
-15. Use the selected language when
-     appropriate.
-
-16. Be clear and concise.
-
-17. Do not say that you searched the web
-     unless it is useful to explain the answer.
-
-Selected language:
-${language || "en-IN"}
-
-`;
-
+Rules:
+1. Answer directly, clearly, and concisely.
+2. Use Google Search for current, latest, recent, live, or real-world facts, news, exams, or official announcements.
+3. Base factual claims on reliable sources when Google Search returns results.
+4. Do not append extra date/time lines unless asked.
+5. Respond in the user's selected language when appropriate (${language || "en-IN"}).
+`.trim();
 }
 
-
-/* =====================================================
-   GEMINI RESPONSE TEXT
-===================================================== */
-
-function extractText(
-    response
-) {
-
-    if (!response) {
-
-        return "";
-
-    }
-
-
-    if (
-        typeof response.text ===
-        "string"
-    ) {
-
-        return response.text;
-
-    }
-
-
-    if (
-        typeof response.text ===
-        "function"
-    ) {
-
+function extractText(response) {
+    if (!response) return "";
+    if (typeof response.text === "string") return response.text;
+    if (typeof response.text === "function") {
         try {
-
-            const result =
-                response.text();
-
-            if (
-                typeof result ===
-                "string"
-            ) {
-
-                return result;
-
-            }
-
-        } catch (error) {
-
-            console.error(
-                "Text extraction error:",
-                error
-            );
-
+            return response.text() || "";
+        } catch (err) {
+            console.error("Text extraction error:", err);
         }
-
     }
-
-
-    try {
-
-        if (
-            response.candidates &&
-            response.candidates.length
-        ) {
-
-            const candidate =
-                response.candidates[0];
-
-
-            if (
-                candidate.content &&
-                candidate.content.parts
-            ) {
-
-                return candidate.content.parts
-                    .map(
-                        part =>
-                            part.text || ""
-                    )
-                    .join("");
-
-            }
-
-        }
-
-    } catch (error) {
-
-        console.error(
-            "Candidate extraction error:",
-            error
-        );
-
-    }
-
-
-    return "";
-
+    const parts = response?.candidates?.[0]?.content?.parts;
+    return Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
 }
 
-
-/* =====================================================
-   EXTRACT GOOGLE SEARCH SOURCES
-===================================================== */
-
-function extractSources(
-    response
-) {
-
+function extractSources(response) {
+    const chunks = response?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const seen = new Set();
     const sources = [];
 
-    try {
-
-        const metadata =
-            response?.candidates?.[0]
-                ?.groundingMetadata;
-
-
-        if (!metadata) {
-
-            return sources;
-
+    for (const chunk of chunks) {
+        const uri = chunk?.web?.uri;
+        if (uri && !seen.has(uri)) {
+            seen.add(uri);
+            sources.push({
+                title: chunk.web.title || "Web source",
+                url: uri
+            });
         }
-
-
-        const chunks =
-            metadata.groundingChunks || [];
-
-
-        for (
-            const chunk of chunks
-        ) {
-
-            if (
-                chunk.web &&
-                chunk.web.uri
-            ) {
-
-                sources.push({
-
-                    title:
-                        chunk.web.title ||
-                        "Web source",
-
-                    url:
-                        chunk.web.uri
-
-                });
-
-            }
-
-        }
-
-
-    } catch (error) {
-
-        console.error(
-            "Source extraction error:",
-            error
-        );
-
+        if (sources.length >= 10) break;
     }
-
-
-    const unique =
-        sources.filter(
-            (source, index, array) =>
-                index ===
-                array.findIndex(
-                    item =>
-                        item.url ===
-                        source.url
-                )
-        );
-
-
-    return unique.slice(
-        0,
-        10
-    );
-
+    return sources;
 }
 
+const GOOGLE_SEARCH_TOOL = { googleSearch: {} };
 
 /* =====================================================
-   GOOGLE SEARCH CONFIG
+   CHAT ROUTE
 ===================================================== */
 
-const GOOGLE_SEARCH_TOOL = {
-
-    googleSearch: {}
-
-};
-
-
-/* =====================================================
-   CHAT API
-===================================================== */
-
-app.post(
-    "/chat",
-    async (req, res) => {
-
-        try {
-
-            const {
-                message,
-                language,
-                file,
-                media
-            } =
-                req.body || {};
-
-            const uploadedFile = file || media;
-
-
-            if (
-                !message &&
-                !uploadedFile
-            ) {
-
-                return res.status(
-                    400
-                ).json({
-
-                    error:
-                        "Message is required."
-
-                });
-
-            }
-
-
-            if (message && !uploadedFile) {
-
-                const specialReply =
-                    getDateTimeReply(
-                        message
-                    );
-
-
-                if (
-                    specialReply !== null
-                ) {
-
-                    return res.json({
-
-                        reply:
-                            specialReply,
-
-                        sources:
-                            []
-
-                    });
-
-                }
-
-            }
-
-
-            if (!ai) {
-
-                return res.status(
-                    500
-                ).json({
-
-                    error:
-                        "Gemini API key is not configured."
-
-                });
-
-            }
-
-
-            /* =================================================
-               TEXT CHAT
-            ================================================= */
-
-            if (!uploadedFile) {
-
-                const prompt =
-
-                    getSystemPrompt(
-                        language
-                    ) +
-
-                    `
-
-The user is asking:
-
-${String(message)}
-
-Use Google Search whenever current,
-latest, recent, live, updated, factual,
-or real-world information is needed.
-
-Return a direct answer to the user.
-`;
-
-
-                const response =
-                    await ai.models.generateContent({
-
-                        model:
-                            MODEL,
-
-                        contents:
-                            prompt,
-
-                        config: {
-
-                            tools: [
-                                GOOGLE_SEARCH_TOOL
-                            ]
-
-                        }
-
-                    });
-
-
-                const reply =
-                    extractText(
-                        response
-                    );
-
-
-                const sources =
-                    extractSources(
-                        response
-                    );
-
-
-                if (!reply) {
-
-                    return res.status(
-                        500
-                    ).json({
-
-                        error:
-                            "Gemini returned an empty response."
-
-                    });
-
-                }
-
-
-                return res.json({
-
-                    reply:
-                        reply.trim(),
-
-                    sources:
-                        sources
-
-                });
-
-            }
-
-
-            /* =================================================
-               FILE / IMAGE ANALYSIS (FIXED FOR SDK)
-            ================================================= */
-
-            if (
-                uploadedFile.data &&
-                uploadedFile.type
-            ) {
-
-                const base64Data =
-                    String(
-                        uploadedFile.data
-                    ).replace(
-                        /^data:[^;]+;base64,/,
-                        ""
-                    );
-
-                const userPrompt = message || "Please analyze this uploaded image and explain what it is in detail.";
-
-                const response =
-                    await ai.models.generateContent({
-
-                        model: MODEL,
-
-                        contents: [
-                            {
-                                inlineData: {
-                                    mimeType: uploadedFile.type,
-                                    data: base64Data
-                                }
-                            },
-                            {
-                                text: `${getSystemPrompt(language)}\n\nUser request: ${userPrompt}\n\nAnalyze this image in detail and answer directly.`
-                            }
-                        ],
-
-                        config: {
-                            tools: [
-                                GOOGLE_SEARCH_TOOL
-                            ]
-                        }
-
-                    });
-
-
-                const reply =
-                    extractText(
-                        response
-                    );
-
-
-                const sources =
-                    extractSources(
-                        response
-                    );
-
-
-                if (!reply) {
-
-                    return res.status(
-                        500
-                    ).json({
-
-                        error:
-                            "Gemini returned an empty file response."
-
-                    });
-
-                }
-
-
-                return res.json({
-
-                    reply:
-                        reply.trim(),
-
-                    sources:
-                        sources
-
-                });
-
-            }
-
-
-            return res.status(
-                400
-            ).json({
-
-                error:
-                    "Invalid uploaded file."
-
-            });
-
-
-        } catch (error) {
-
-            console.error(
-                "================================="
-            );
-
-            console.error(
-                "VIGGO AI CHAT ERROR"
-            );
-
-            console.error(
-                error
-            );
-
-            console.error(
-                "================================="
-            );
-
-
-            return res.status(
-                500
-            ).json({
-
-                error:
-                    error.message ||
-                    "Internal server error.",
-
-                message:
-                    "Viggo AI could not process the request."
-
-            });
-
+app.post("/chat", async (req, res) => {
+    try {
+        const { message, language, file, media } = req.body || {};
+        const uploadedFile = file || media;
+
+        if (!message && !uploadedFile) {
+            return res.status(400).json({ error: "Message is required." });
         }
 
-    }
-);
+        if (message && !uploadedFile) {
+            const specialReply = getDateTimeReply(message);
+            if (specialReply !== null) {
+                return res.json({ reply: specialReply, sources: [] });
+            }
+        }
 
+        if (!ai) {
+            return res.status(500).json({ error: "Gemini API key is not configured." });
+        }
 
-/* =====================================================
-   404
-===================================================== */
+        let contents;
+        if (uploadedFile) {
+            if (!uploadedFile.data) {
+                return res.status(400).json({ error: "Uploaded file missing data." });
+            }
 
-app.use(
-    (req, res) => {
+            const rawData = String(uploadedFile.data);
+            const dataUrlMatch = rawData.match(/^data:([^;]+);base64,(.+)$/);
+            const mimeType = dataUrlMatch ? dataUrlMatch[1] : uploadedFile.type || "application/octet-stream";
+            const base64Data = dataUrlMatch ? dataUrlMatch[2] : rawData;
 
-        res.status(
-            404
-        ).json({
+            const promptText =
+                message ||
+                `Please analyze this uploaded file (${uploadedFile.name || "file"}) and explain it clearly.`;
 
-            error:
-                "Route not found.",
+            contents = [
+                { inlineData: { mimeType, data: base64Data } },
+                { text: promptText }
+            ];
+        } else {
+            contents = String(message);
+        }
 
-            path:
-                req.path
-
+        const response = await ai.models.generateContent({
+            model: MODEL,
+            contents,
+            config: {
+                systemInstruction: getSystemPrompt(language),
+                tools: [GOOGLE_SEARCH_TOOL]
+            }
         });
 
-    }
-);
+        const reply = extractText(response).trim();
+        const sources = extractSources(response);
 
+        if (!reply) {
+            return res.status(500).json({ error: "Gemini returned an empty response." });
+        }
+
+        return res.json({ reply, sources });
+    } catch (error) {
+        console.error("VIGGO AI CHAT ERROR:", error);
+        return res.status(500).json({
+            error: error?.message || "Internal server error.",
+            message: "Viggo AI could not process the request."
+        });
+    }
+});
 
 /* =====================================================
-   SERVER START
+   404 & START
 ===================================================== */
 
-app.listen(
-    PORT,
-    () => {
+app.use((req, res) => {
+    res.status(404).json({ error: "Route not found.", path: req.path });
+});
 
-        console.log(
-            "================================="
-        );
-
-        console.log(
-            "VIGGO AI SERVER ONLINE"
-        );
-
-        console.log(
-            "================================="
-        );
-
-        console.log(
-            `PORT: ${PORT}`
-        );
-
-        console.log(
-            `MODEL: ${MODEL}`
-        );
-
-        console.log(
-            `API KEY: ${
-                API_KEY
-                    ? "CONFIGURED"
-                    : "NOT CONFIGURED"
-            }`
-        );
-
-        console.log(
-            "REAL-TIME GOOGLE SEARCH: ENABLED"
-        );
-
-        console.log(
-            "================================="
-        );
-
-    }
-);
+app.listen(PORT, () => {
+    console.log("=================================");
+    console.log("VIGGO AI SERVER ONLINE");
+    console.log(`PORT: ${PORT} | MODEL: ${MODEL} | API KEY: ${ai ? "CONFIGURED" : "NOT CONFIGURED"}`);
+    console.log("=================================");
+});
