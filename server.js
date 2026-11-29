@@ -15,7 +15,7 @@ const { GoogleGenAI } = require("@google/genai");
 
 const app = express();
 const PORT = process.env.PORT || 10000;
-const API_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+const API_KEY =  process.env.gemini Api_key|| process.env.GOOGLE_API_KEY;
 const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
 const ai = API_KEY ? new GoogleGenAI({ apiKey: API_KEY }) : null;
