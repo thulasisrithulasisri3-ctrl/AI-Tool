@@ -674,7 +674,7 @@
 
     searchChat?.addEventListener("input", renderHistory);
 
-    /* SEND MESSAGE WITH FIXED FILE & MEDIA PAYLOAD */
+    /* SEND MESSAGE WITH CONCISE PAYLOAD */
     async function sendMessage() {
         if (isSending) return;
 
@@ -730,10 +730,8 @@
         try {
             const requestBody = {
                 message: userMessageText,
-                history: chat.messages,
                 language: selectedLanguage,
-                file: mediaPayload,
-                media: mediaPayload
+                ...(mediaPayload ? { file: mediaPayload } : {})
             };
 
             const res = await fetch(API_URL, {
