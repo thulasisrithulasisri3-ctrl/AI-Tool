@@ -16,10 +16,13 @@ const { GoogleGenAI } = require("@google/genai");
 const app = express();
 const PORT = process.env.PORT || 10000;
 const API_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const PRIMARY_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const FALLBACK_MODELS = [PRIMARY_MODEL, "gemini-2.5-flash", "gemini-2.0-flash"].filter(
+    (model, idx, arr) => model && arr.indexOf(model) === idx
+);
 
 const ai = API_KEY ? new GoogleGenAI({ apiKey: API_KEY }) : null;
-console.log(`Gemini API: ${ai ? "CONFIGURED" : "NOT CONFIGURED"} | Model: ${MODEL}`);
+console.log(`Gemini API: ${ai ? "CONFIGURED" : "NOT CONFIGURED"} | Models: ${FALLBACK_MODELS.join(", ")}`);
 
 /* =====================================================
    MIDDLEWARE
@@ -44,7 +47,7 @@ app.get("/", (req, res) => {
     res.json({
         status: "online",
         message: "Viggo AI Server is running.",
-        model: MODEL,
+        model: PRIMARY_MODEL,
         apiConfigured: Boolean(ai),
         realTimeSearch: true
     });
@@ -54,7 +57,7 @@ app.get("/health", (req, res) => {
     res.json({
         status: "healthy",
         server: "Viggo AI",
-        model: MODEL,
+        model: PRIMARY_MODEL,
         apiConfigured: Boolean(ai),
         realTimeSearch: true,
         serverTime: new Date().toISOString()
@@ -166,6 +169,32 @@ function extractSources(response) {
 
 const GOOGLE_SEARCH_TOOL = { googleSearch: {} };
 
+async function generateWithFallback(contents, language) {
+    let lastError = null;
+
+    for (const modelName of FALLBACK_MODELS) {
+        try {
+            const response = await ai.models.generateContent({
+                model: modelName,
+                contents,
+                config: {
+                    systemInstruction: getSystemPrompt(language),
+                    tools: [GOOGLE_SEARCH_TOOL]
+                }
+            });
+            const reply = extractText(response).trim();
+            if (reply) {
+                return { reply, sources: extractSources(response), modelUsed: modelName };
+            }
+        } catch (err) {
+            lastError = err;
+            console.error(`Model ${modelName} failed:`, err?.message || err);
+        }
+    }
+
+    throw lastError || new Error("All Gemini models failed to generate a response.");
+}
+
 /* =====================================================
    CHAT ROUTE
 ===================================================== */
@@ -213,23 +242,8 @@ app.post("/chat", async (req, res) => {
             contents = String(message);
         }
 
-        const response = await ai.models.generateContent({
-            model: MODEL,
-            contents,
-            config: {
-                systemInstruction: getSystemPrompt(language),
-                tools: [GOOGLE_SEARCH_TOOL]
-            }
-        });
-
-        const reply = extractText(response).trim();
-        const sources = extractSources(response);
-
-        if (!reply) {
-            return res.status(500).json({ error: "Gemini returned an empty response." });
-        }
-
-        return res.json({ reply, sources });
+        const { reply, sources, modelUsed } = await generateWithFallback(contents, language);
+        return res.json({ reply, sources, model: modelUsed });
     } catch (error) {
         console.error("VIGGO AI CHAT ERROR:", error);
         return res.status(500).json({
@@ -250,6 +264,6 @@ app.use((req, res) => {
 app.listen(PORT, () => {
     console.log("=================================");
     console.log("VIGGO AI SERVER ONLINE");
-    console.log(`PORT: ${PORT} | MODEL: ${MODEL} | API KEY: ${ai ? "CONFIGURED" : "NOT CONFIGURED"}`);
+    console.log(`PORT: ${PORT} | PRIMARY MODEL: ${PRIMARY_MODEL} | API KEY: ${ai ? "CONFIGURED" : "NOT CONFIGURED"}`);
     console.log("=================================");
 });
