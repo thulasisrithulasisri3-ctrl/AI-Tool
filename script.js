@@ -2,6 +2,10 @@
 
 (() => {
     const API_URL = "https://ai-tool-2-zpul.onrender.com/chat";
+    const STORAGE_CHATS_KEY = "viggoChats";
+    const STORAGE_SPEAKER_KEY = "viggoSpeakerEnabled";
+    const STORAGE_LANG_KEY = "viggoLanguage";
+
     const get = (id) => document.getElementById(id);
 
     const sidebar = get("sidebar");
@@ -34,17 +38,28 @@
     let attachedFile = null;
     let recognition = null;
     let isListening = false;
+    let isSending = false;
 
-    let speakerEnabled = localStorage.getItem("viggoSpeakerEnabled") !== "false";
-    let selectedLanguage = localStorage.getItem("viggoLanguage") || "ta-IN";
+    let speakerEnabled = localStorage.getItem(STORAGE_SPEAKER_KEY) !== "false";
+    let selectedLanguage = localStorage.getItem(STORAGE_LANG_KEY) || "ta-IN";
 
     function saveChats() {
-        localStorage.setItem("viggoChats", JSON.stringify(chats));
+        try {
+            localStorage.setItem(STORAGE_CHATS_KEY, JSON.stringify(chats));
+        } catch (err) {
+            console.error("Failed to save chats to localStorage:", err);
+        }
     }
 
     function loadChats() {
-        const saved = localStorage.getItem("viggoChats");
-        chats = saved ? JSON.parse(saved) : [];
+        try {
+            const saved = localStorage.getItem(STORAGE_CHATS_KEY);
+            const parsed = saved ? JSON.parse(saved) : [];
+            chats = Array.isArray(parsed) ? parsed : [];
+        } catch (err) {
+            console.error("Failed to parse saved chats:", err);
+            chats = [];
+        }
     }
 
     function createId() {
@@ -66,8 +81,27 @@
             currentChatId = chat.id;
             saveChats();
         }
-        if (!currentChatId) currentChatId = chats[0].id;
-        return getCurrentChat() || chats[0];
+        if (!currentChatId || !getCurrentChat()) {
+            currentChatId = chats[0].id;
+        }
+        return getCurrentChat();
+    }
+
+    function autoResizeTextarea() {
+        if (!messageInput) return;
+        messageInput.style.height = "auto";
+        messageInput.style.height = `${Math.min(messageInput.scrollHeight, 140)}px`;
+    }
+
+    function showNotice(text) {
+        if (!conversation) return;
+        const notice = document.createElement("div");
+        notice.className = "system-notice";
+        notice.textContent = text;
+        notice.style.cssText = "font-size:12px;opacity:0.8;text-align:center;margin:6px 0;";
+        conversation.appendChild(notice);
+        conversation.scrollTop = conversation.scrollHeight;
+        setTimeout(() => notice.remove(), 2500);
     }
 
     /* SPEECH SYNTHESIS */
@@ -79,33 +113,43 @@
         window.speechSynthesis.speak(utterance);
     }
 
-    function toggleSpeaker(speakerBtn, text) {
+    function updateSpeakerButtons() {
+        const buttons = document.querySelectorAll(".speaker-toggle-btn");
+        buttons.forEach((btn) => {
+            btn.textContent = speakerEnabled ? "🔊 Speaker ON" : "🔇 Speaker OFF";
+            btn.classList.toggle("speaker-active", speakerEnabled);
+        });
+    }
+
+    function toggleSpeaker(text) {
         speakerEnabled = !speakerEnabled;
-        localStorage.setItem("viggoSpeakerEnabled", String(speakerEnabled));
+        localStorage.setItem(STORAGE_SPEAKER_KEY, String(speakerEnabled));
+        updateSpeakerButtons();
 
         if (speakerEnabled) {
-            speakerBtn.textContent = "🔊 Speaker ON";
-            speakerBtn.classList.add("speaker-active");
             speakText(text);
-        } else {
-            speakerBtn.textContent = "🔇 Speaker OFF";
-            speakerBtn.classList.remove("speaker-active");
-            if ("speechSynthesis" in window) {
-                window.speechSynthesis.cancel();
-            }
+        } else if ("speechSynthesis" in window) {
+            window.speechSynthesis.cancel();
         }
     }
 
     async function copyMessageText(text) {
         try {
             await navigator.clipboard.writeText(text || "");
-            alert("Copied to clipboard!");
+            showNotice("Copied to clipboard!");
         } catch (err) {
             console.error("Failed to copy text:", err);
         }
     }
 
     /* SPEECH RECOGNITION (MOBILE MIC SUPPORT) */
+    function setMicVisualState(active) {
+        isListening = active;
+        if (!micBtn) return;
+        micBtn.style.color = active ? "#1683ff" : "#ffffff";
+        micBtn.style.background = active ? "#0a1829" : "#1b1b1b";
+    }
+
     function setupSpeechRecognition() {
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!SpeechRecognition) {
@@ -117,42 +161,31 @@
         recognition.continuous = false;
         recognition.interimResults = false;
 
-        recognition.onstart = () => {
-            isListening = true;
-            if (micBtn) {
-                micBtn.style.color = "#1683ff";
-                micBtn.style.background = "#0a1829";
-            }
-        };
+        recognition.onstart = () => setMicVisualState(true);
 
         recognition.onresult = (e) => {
-            const transcript = e.results[0][0].transcript;
-            if (messageInput) messageInput.value = transcript;
+            const transcript = e.results?.[0]?.[0]?.transcript || "";
+            if (messageInput && transcript) {
+                messageInput.value = messageInput.value
+                    ? `${messageInput.value} ${transcript}`
+                    : transcript;
+                autoResizeTextarea();
+            }
         };
 
         recognition.onerror = (err) => {
-            console.error("Speech recognition error", err);
-            isListening = false;
-            if (micBtn) {
-                micBtn.style.color = "#ffffff";
-                micBtn.style.background = "#1b1b1b";
-            }
+            console.error("Speech recognition error:", err);
+            setMicVisualState(false);
         };
 
-        recognition.onend = () => {
-            isListening = false;
-            if (micBtn) {
-                micBtn.style.color = "#ffffff";
-                micBtn.style.background = "#1b1b1b";
-            }
-        };
+        recognition.onend = () => setMicVisualState(false);
     }
 
     setupSpeechRecognition();
 
     micBtn?.addEventListener("click", () => {
         if (!recognition) {
-            alert("Microphone is not supported on this browser or requires HTTPS.");
+            showNotice("Microphone is not supported on this browser or requires HTTPS.");
             return;
         }
         if (isListening) {
@@ -168,42 +201,39 @@
     });
 
     /* PLUS MENU & FILE HANDLERS */
+    function closePlusMenu() {
+        plusMenu?.classList.remove("show");
+        plusBtn?.setAttribute("aria-expanded", "false");
+        plusMenu?.setAttribute("aria-hidden", "true");
+    }
+
     plusBtn?.addEventListener("click", (e) => {
         e.stopPropagation();
-        plusMenu?.classList.toggle("show");
+        const isOpen = plusMenu?.classList.toggle("show");
+        plusBtn.setAttribute("aria-expanded", String(Boolean(isOpen)));
+        plusMenu?.setAttribute("aria-hidden", String(!isOpen));
     });
 
     document.addEventListener("click", (e) => {
         if (!plusMenu?.contains(e.target) && e.target !== plusBtn) {
-            plusMenu?.classList.remove("show");
+            closePlusMenu();
         }
     });
 
-    cameraBtn?.addEventListener("click", (e) => {
-        e.stopPropagation();
-        plusMenu?.classList.remove("show");
-        cameraInput?.click();
-    });
+    const fileTriggerMap = [
+        [cameraBtn, cameraInput],
+        [photoBtn, photoInput],
+        [videoBtn, videoInput],
+        [fileBtn, fileInput]
+    ];
 
-    photoBtn?.addEventListener("click", (e) => {
-        e.stopPropagation();
-        plusMenu?.classList.remove("show");
-        photoInput?.click();
-    });
+    fileTriggerMap.forEach(([btn, input]) => {
+        btn?.addEventListener("click", (e) => {
+            e.stopPropagation();
+            closePlusMenu();
+            input?.click();
+        });
 
-    videoBtn?.addEventListener("click", (e) => {
-        e.stopPropagation();
-        plusMenu?.classList.remove("show");
-        videoInput?.click();
-    });
-
-    fileBtn?.addEventListener("click", (e) => {
-        e.stopPropagation();
-        plusMenu?.classList.remove("show");
-        fileInput?.click();
-    });
-
-    [cameraInput, photoInput, videoInput, fileInput].forEach((input) => {
         input?.addEventListener("change", () => {
             if (input.files && input.files[0]) {
                 attachedFile = input.files[0];
@@ -217,38 +247,43 @@
 
     function fileToDataURL(file) {
         return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onerror = () => reject(reader.error);
+
             if (!file.type.startsWith("image/")) {
-                const reader = new FileReader();
                 reader.onload = () => resolve(reader.result);
-                reader.onerror = reject;
                 reader.readAsDataURL(file);
                 return;
             }
 
-            const reader = new FileReader();
             reader.onload = (e) => {
                 const img = new Image();
+                img.onerror = () => reject(new Error("Failed to load image for compression."));
                 img.onload = () => {
+                    const MAX_WIDTH = 800;
+                    const scale = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
                     const canvas = document.createElement("canvas");
-                    const MAX_WIDTH = 600;
-                    const scaleSize = MAX_WIDTH / img.width;
-                    canvas.width = MAX_WIDTH;
-                    canvas.height = img.height * scaleSize;
+                    canvas.width = Math.round(img.width * scale);
+                    canvas.height = Math.round(img.height * scale);
 
                     const ctx = canvas.getContext("2d");
+                    if (!ctx) {
+                        reject(new Error("Canvas context unavailable."));
+                        return;
+                    }
                     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                    resolve(canvas.toDataURL("image/jpeg", 0.7));
+                    resolve(canvas.toDataURL("image/jpeg", 0.75));
                 };
                 img.src = e.target.result;
             };
-            reader.onerror = reject;
+
             reader.readAsDataURL(file);
         });
     }
 
     /* THINKING INDICATOR */
     function showThinkingIndicator() {
-        if (!conversation) return null;
+        if (!conversation || get("thinkingIndicator")) return;
         const wrapper = document.createElement("div");
         wrapper.className = "message ai thinking-wrapper";
         wrapper.id = "thinkingIndicator";
@@ -264,12 +299,10 @@
         wrapper.appendChild(content);
         conversation.appendChild(wrapper);
         conversation.scrollTop = conversation.scrollHeight;
-        return wrapper;
     }
 
     function removeThinkingIndicator() {
-        const thinking = get("thinkingIndicator");
-        if (thinking) thinking.remove();
+        get("thinkingIndicator")?.remove();
     }
 
     /* RENDER MESSAGES */
@@ -286,9 +319,11 @@
         const bubble = document.createElement("div");
         bubble.className = "message-bubble";
 
-        if (msg.media && msg.media.data && msg.media.type?.startsWith("image/")) {
+        const hasImage = Boolean(msg.media?.data && msg.media?.type?.startsWith("image/"));
+        if (hasImage) {
             const img = document.createElement("img");
             img.src = msg.media.data;
+            img.alt = msg.media.name || "Uploaded image";
             img.style.maxWidth = "100%";
             img.style.borderRadius = "10px";
             img.style.display = "block";
@@ -298,7 +333,7 @@
         if (msg.text) {
             const textEl = document.createElement("div");
             textEl.textContent = msg.text;
-            if (msg.media) textEl.style.marginTop = "8px";
+            if (hasImage) textEl.style.marginTop = "8px";
             bubble.appendChild(textEl);
         }
 
@@ -322,19 +357,18 @@
                 msg.liked = !msg.liked;
                 saveChats();
                 likeBtn.textContent = msg.liked ? "❤️ Liked" : "🤍 Like";
-                likeBtn.classList.toggle("liked", msg.liked);
+                likeBtn.classList.toggle("liked", Boolean(msg.liked));
             });
 
             const speakerBtn = document.createElement("button");
             speakerBtn.type = "button";
-            speakerBtn.className = `action-btn ${speakerEnabled ? "speaker-active" : ""}`;
+            speakerBtn.className = `action-btn speaker-toggle-btn ${speakerEnabled ? "speaker-active" : ""}`;
             speakerBtn.textContent = speakerEnabled ? "🔊 Speaker ON" : "🔇 Speaker OFF";
-            speakerBtn.addEventListener("click", () => toggleSpeaker(speakerBtn, msg.text));
+            speakerBtn.addEventListener("click", () => toggleSpeaker(msg.text));
 
             actionsDiv.appendChild(copyBtn);
             actionsDiv.appendChild(likeBtn);
             actionsDiv.appendChild(speakerBtn);
-
             content.appendChild(actionsDiv);
         }
 
@@ -355,9 +389,11 @@
         if (!chatHistory) return;
         chatHistory.innerHTML = "";
 
-        const query = searchChat?.value ? searchChat.value.toLowerCase() : "";
+        const query = searchChat?.value ? searchChat.value.trim().toLowerCase() : "";
         const sortedChats = [...chats].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
-        const filtered = sortedChats.filter((c) => !query || (c.title && c.title.toLowerCase().includes(query)));
+        const filtered = sortedChats.filter(
+            (c) => !query || (c.title && c.title.toLowerCase().includes(query))
+        );
 
         filtered.forEach((chat) => {
             const item = document.createElement("div");
@@ -365,7 +401,7 @@
 
             const titleSpan = document.createElement("span");
             titleSpan.className = "history-title-text";
-            titleSpan.textContent = (chat.pinned ? "📌 " : "") + (chat.title || "New Chat");
+            titleSpan.textContent = `${chat.pinned ? "📌 " : ""}${chat.title || "New Chat"}`;
 
             const actionsDiv = document.createElement("div");
             actionsDiv.className = "history-actions";
@@ -373,7 +409,7 @@
             const pinBtn = document.createElement("button");
             pinBtn.type = "button";
             pinBtn.className = `history-action-btn pin-btn ${chat.pinned ? "pinned" : ""}`;
-            pinBtn.innerHTML = "📌";
+            pinBtn.textContent = "📌";
             pinBtn.title = chat.pinned ? "Unpin Chat" : "Pin Chat";
             pinBtn.addEventListener("click", (e) => {
                 e.stopPropagation();
@@ -385,7 +421,7 @@
             const deleteBtn = document.createElement("button");
             deleteBtn.type = "button";
             deleteBtn.className = "history-action-btn delete-btn";
-            deleteBtn.innerHTML = "🗑️";
+            deleteBtn.textContent = "🗑️";
             deleteBtn.title = "Delete Chat";
             deleteBtn.addEventListener("click", (e) => {
                 e.stopPropagation();
@@ -427,6 +463,7 @@
         if (messageInput) {
             messageInput.value = "";
             messageInput.placeholder = "Message Viggo AI...";
+            autoResizeTextarea();
         }
         saveChats();
         renderHistory();
@@ -438,45 +475,55 @@
 
     /* SEND MESSAGE WITH FIXED FILE & MEDIA PAYLOAD */
     async function sendMessage() {
+        if (isSending) return;
+
         const text = messageInput?.value.trim() || "";
-        if (!text && !attachedFile) return;
+        const currentFile = attachedFile;
+        if (!text && !currentFile) return;
+
+        isSending = true;
+        if (sendBtn) sendBtn.disabled = true;
 
         const chat = ensureChat();
         let mediaPayload = null;
 
-        if (attachedFile) {
+        if (currentFile) {
             try {
-                const base64 = await fileToDataURL(attachedFile);
-                mediaPayload = { 
-                    name: attachedFile.name, 
-                    type: attachedFile.type, 
-                    data: base64 
+                const dataUrl = await fileToDataURL(currentFile);
+                mediaPayload = {
+                    name: currentFile.name,
+                    type: currentFile.type,
+                    data: dataUrl
                 };
             } catch (err) {
                 console.error("Error reading file:", err);
+                showNotice("Could not read the attached file.");
             }
         }
 
-        const userMessageText = text || (attachedFile ? `Please analyze this uploaded image (${attachedFile.name}) and give me a detailed explanation about it.` : "");
+        const userMessageText =
+            text ||
+            (currentFile
+                ? `Please analyze this uploaded file (${currentFile.name}) and give me a detailed explanation about it.`
+                : "");
 
         chat.messages.push({ role: "user", text: userMessageText, media: mediaPayload });
 
-        if (chat.title === "New Chat" && (text || attachedFile)) {
-            const titleSource = text || attachedFile.name;
-            chat.title = titleSource.length > 25 ? titleSource.substring(0, 25) + "..." : titleSource;
+        if (chat.title === "New Chat") {
+            const titleSource = text || currentFile?.name || "New Chat";
+            chat.title = titleSource.length > 25 ? `${titleSource.substring(0, 25)}...` : titleSource;
         }
 
         if (messageInput) {
             messageInput.value = "";
             messageInput.placeholder = "Message Viggo AI...";
+            autoResizeTextarea();
         }
-        
         attachedFile = null;
 
         saveChats();
         renderHistory();
         renderConversation();
-
         showThinkingIndicator();
 
         try {
@@ -495,11 +542,10 @@
             });
 
             removeThinkingIndicator();
-
-            if (!res.ok) throw new Error("Server error");
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
             const data = await res.json();
-            const reply = data.reply || data.message || "I've analyzed your image!";
+            const reply = data.reply || data.message || "I've processed your request!";
 
             chat.messages.push({ role: "assistant", text: reply, liked: false });
             saveChats();
@@ -507,20 +553,26 @@
             renderConversation();
 
             if (speakerEnabled) speakText(reply);
-
         } catch (err) {
+            console.error("Send message error:", err);
             removeThinkingIndicator();
-            chat.messages.push({ 
-                role: "assistant", 
-                text: "Error connecting to server or processing the image. Please check your network and try again." 
+            chat.messages.push({
+                role: "assistant",
+                text: "Error connecting to server or processing your request. Please check your network and try again.",
+                liked: false
             });
             saveChats();
             renderHistory();
             renderConversation();
+        } finally {
+            isSending = false;
+            if (sendBtn) sendBtn.disabled = false;
         }
     }
 
     sendBtn?.addEventListener("click", sendMessage);
+
+    messageInput?.addEventListener("input", autoResizeTextarea);
     messageInput?.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
